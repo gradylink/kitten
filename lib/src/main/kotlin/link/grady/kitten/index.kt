@@ -132,6 +132,14 @@ class Variable (
             gen.setVariable(this, newVal)
         }
 
+    fun show() {
+        gen.showVariable(this)
+    }
+
+    fun hide() {
+        gen.hideVariable(this)
+    }
+
     fun toBlock() = InternalBlock(
         opcode = "data_variable",
         fields = mutableMapOf("VARIABLE" to listOf(name, id))
@@ -199,6 +207,20 @@ class Generator {
             opcode = "data_setvariableto",
             fields = mutableMapOf("VARIABLE" to listOf(v.name, v.id)),
             inputs = mutableMapOf("VALUE" to value.toScratchInput())
+        ))
+    }
+
+    fun showVariable(v: Variable) {
+        appendToCurrentStack(InternalBlock(
+            opcode = "data_showvariable",
+            fields = mutableMapOf("VARIABLE" to listOf(v.name, v.id))
+        ))
+    }
+
+    fun hideVariable(v: Variable) {
+        appendToCurrentStack(InternalBlock(
+            opcode = "data_hidevariable",
+            fields = mutableMapOf("VARIABLE" to listOf(v.name, v.id))
         ))
     }
 

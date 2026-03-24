@@ -7,6 +7,7 @@ fun main() {
         val score = variable("score", 0)
 
         onGreenFlag {
+            score.show()
             score.value += 1
         }
     }
