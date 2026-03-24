@@ -1,0 +1,351 @@
+package link.grady.kitten
+
+import java.util.UUID
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+fun genId(): String = UUID.randomUUID().toString()
+
+enum class RotationStyle(val value: String) {
+    ALL_AROUND("all around"),
+    DONT_ROTATE("don't rotate"),
+    LEFT_RIGHT("left right")
+}
+
+@Serializable
+sealed class ScratchInput {
+    @Serializable
+    data class Value(val value: String) : ScratchInput()
+
+    @Serializable
+    data class Block(val block: InternalBlock) : ScratchInput()
+}
+
+fun Any.toScratchInput(): ScratchInput {
+    return when (this) {
+        is ScratchInput -> this
+        is InternalBlock -> ScratchInput.Block(this)
+        is Variable -> ScratchInput.Block(this.toBlock())
+        else -> ScratchInput.Value(this.toString())
+    }
+}
+
+@Serializable
+data class InternalBlock(
+    val id: String = genId(),
+    val opcode: String,
+    val inputs: MutableMap<String, ScratchInput> = mutableMapOf(),
+    val fields: MutableMap<String, List<String>> = mutableMapOf(),
+    var next: InternalBlock? = null,
+    var substack: InternalBlock? = null
+) {
+    operator fun plus(other: Any): InternalBlock {
+        return InternalBlock(
+            opcode = "operator_add",
+            inputs = mutableMapOf(
+                "NUM1" to ScratchInput.Block(this),
+                "NUM2" to other.toScratchInput()
+            )
+        )
+    }
+
+    operator fun minus(other: Any): InternalBlock {
+        return InternalBlock(
+            opcode = "operator_subtract",
+            inputs = mutableMapOf(
+                "NUM1" to ScratchInput.Block(this),
+                "NUM2" to other.toScratchInput()
+            )
+        )
+    }
+
+    operator fun times(other: Any): InternalBlock {
+        return InternalBlock(
+            opcode = "operator_multiply",
+            inputs = mutableMapOf(
+                "NUM1" to ScratchInput.Block(this),
+                "NUM2" to other.toScratchInput()
+            )
+        )
+    }
+
+    operator fun div(other: Any): InternalBlock {
+        return InternalBlock(
+            opcode = "operator_divide",
+            inputs = mutableMapOf(
+                "NUM1" to ScratchInput.Block(this),
+                "NUM2" to other.toScratchInput()
+            )
+        )
+    }
+}
+
+@Serializable
+data class InternalSprite(
+    val name: String,
+    val isStage: Boolean,
+    var costumes: List<String>,
+    val blocks: MutableList<InternalBlock> = mutableListOf(),
+    val variables: MutableMap<String, Variable> = mutableMapOf(),
+    val options: SpriteOptions
+)
+
+@Serializable
+data class SpriteOptions(
+    val costume: Int = 0,
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+    val size: Int = 100,
+    val direction: Int = 90,
+    val visible: Boolean = true,
+    val draggable: Boolean = false,
+    val rotationStyle: RotationStyle = RotationStyle.ALL_AROUND,
+    val layer: Int = 1
+)
+
+class Variable (
+    val gen: Generator,
+    val name: String,
+    val defaultValue: Any,
+    val id: String = genId()
+) {
+    var value: InternalBlock
+        get() = this.toBlock()
+        set(newVal) {
+            gen.setVariable(this, newVal)
+        }
+
+    fun toBlock() = InternalBlock(
+        opcode = "data_variable",
+        fields = mutableMapOf("VARIABLE" to listOf(name, id))
+    )
+}
+
+class SpriteContext(val gen: Generator) {
+    fun variable(name: String, defaultValue: Any): Variable {
+        return gen.variable(name, defaultValue)
+    }
+}
+
+enum class CaptureType {
+    NEXT,
+    SUBSTACK
+}
+
+class Generator {
+    private val sprites = mutableListOf(
+        InternalSprite(
+            name = "Stage",
+            isStage = true,
+            costumes = mutableListOf(),
+            options = SpriteOptions()
+        )
+    )
+    private var currentSprite: InternalSprite? = null
+    private var currentStack = mutableListOf<InternalBlock>()
+    private val globalVariables = mutableMapOf<String, Variable>()
+
+    fun stage(costumes: List<String>, cb: SpriteContext.() -> Unit) {
+        this.currentSprite = sprites.first { it.isStage }
+        this.currentSprite?.costumes = costumes.toMutableList()
+        this.currentStack = this.currentSprite!!.blocks;
+        val context = SpriteContext(this)
+        context.cb()
+    }
+
+    fun sprite(name: String, costumes: List<String>, options: SpriteOptions = SpriteOptions(), cb: SpriteContext.() -> Unit) {
+        // TODO: Check if in existing sprite
+        val sprite = InternalSprite(name = name, isStage = false, costumes = costumes, options = options)
+        sprites.add(sprite)
+
+        this.currentSprite = sprite
+        currentStack = sprite.blocks
+
+        val context = SpriteContext(this)
+        context.cb()
+    }
+
+    fun variable(name: String, defaultValue: Any): Variable {
+        val v = Variable(this, name, defaultValue)
+
+        if (currentSprite != null) {
+            currentSprite!!.variables[v.id] = v
+        } else {
+            globalVariables[v.id] = v
+        }
+
+        return v
+    }
+
+    fun setVariable(v: Variable, value: Any) {
+        appendToCurrentStack(InternalBlock(
+            opcode = "data_setvariableto",
+            fields = mutableMapOf("VARIABLE" to listOf(v.name, v.id)),
+            inputs = mutableMapOf("VALUE" to value.toScratchInput())
+        ))
+    }
+
+    fun appendToCurrentStack(block: InternalBlock) {
+        if (currentStack.isNotEmpty()) {
+            currentStack.last().next = block
+        }
+        currentStack.add(block)
+    }
+
+    fun captureStack(cb: () -> Unit): InternalBlock? {
+        val previousStack = currentStack
+        val newStack = mutableListOf<InternalBlock>()
+        currentStack = newStack
+
+        cb()
+
+        currentStack = previousStack
+        return newStack.firstOrNull()
+    }
+
+    private fun flattenBlocks(rootBlocks: List<InternalBlock>): Map<String, JsonElement> {
+        val flatMap = mutableMapOf<String, JsonElement>()
+
+        fun walk(block: InternalBlock, parentId: String? = null, isTopLevel: Boolean = false) {
+            val id = block.id
+
+            val scratchInputs = block.inputs.mapValues { (_, input) ->
+                when (input) {
+                    is ScratchInput.Value -> listOf(1, listOf(10, input.value))
+                    is ScratchInput.Block -> {
+                        walk(input.block, id)
+                        listOf(3, input.block.id, listOf(10, ""))
+                    }
+                }
+            }
+
+            flatMap[id] = JsonObject(buildMap {
+                put("opcode", JsonPrimitive(block.opcode))
+                put("next", JsonPrimitive(block.next?.id))
+                put("parent", JsonPrimitive(parentId))
+
+                val scratchInputs = block.inputs.mapValues { (_, input) ->
+                    when (input) {
+                        is ScratchInput.Value -> {
+                            JsonArray(listOf(
+                                JsonPrimitive(1),
+                                JsonArray(listOf(JsonPrimitive(10), JsonPrimitive(input.value)))
+                            ))
+                        }
+                        is ScratchInput.Block -> {
+                            walk(input.block, id)
+                            JsonArray(listOf(
+                                JsonPrimitive(3),
+                                JsonPrimitive(input.block.id),
+                                JsonArray(listOf(JsonPrimitive(10), JsonPrimitive("")))
+                            ))
+                        }
+                    }
+                }
+                put("inputs", JsonObject(scratchInputs))
+
+                put("fields", JsonObject(block.fields.mapValues { JsonArray(it.value.map { f -> JsonPrimitive(f) }) }))
+                put("shadow", JsonPrimitive(false))
+                put("topLevel", JsonPrimitive(isTopLevel))
+            })
+
+            block.substack?.let {
+                walk(it, id)
+            }
+
+            block.next?.let {
+                walk(it, parentId, false)
+            }
+        }
+
+        rootBlocks.forEach { walk(it, null, true) }
+        return flatMap
+    }
+
+    fun toJson(): String {
+        val json = buildJsonObject {
+            putJsonArray("targets") {
+                sprites.forEach { sprite ->
+                    addJsonObject {
+                        put("isStage", sprite.isStage)
+                        put("name", sprite.name)
+                        put("variables", buildJsonObject {
+                            sprite.variables.forEach { (id, v) ->
+                                putJsonArray(id) {
+                                    add(v.name)
+                                    add(v.defaultValue.toString())
+                                }
+                            }
+                        })
+                        putJsonObject("lists") {}
+                        put("blocks", JsonObject(flattenBlocks(sprite.blocks)))
+                        putJsonArray("costumes") {
+                            // TODO: Actually handle custom costumes
+                            addJsonObject {
+                                put("name", "costume1")
+                                put("dataFormat", "svg")
+                                put("assetId", "cd21514d0531fdffb22204e0ec5ed84a")
+                                put("md5ext", "cd21514d0531fdffb22204e0ec5ed84a.svg")
+                                put("rotationCenterX", 48)
+                                put("rotationCenterY", 50)
+                            }
+                        }
+                        putJsonArray("sounds") {}
+                        putJsonObject("broadcasts") {}
+                        putJsonObject("comments") {}
+                        put("currentCostume", sprite.options.costume)
+                        put("volume", 100)
+
+                        if (!sprite.isStage) {
+                            put("visible", sprite.options.visible)
+                            put("x", sprite.options.x)
+                            put("y", sprite.options.y)
+                            put("size", sprite.options.size)
+                            put("direction", sprite.options.direction)
+                            put("draggable", sprite.options.draggable)
+                            put("rotationStyle", sprite.options.rotationStyle.value)
+                            put("layerOrder", sprite.options.layer)
+                        } else {
+                            put("tempo", 60)
+                            put("videoTransparency", 50)
+                            put("videoState", "on")
+                            put("textToSpeechLanguage", JsonNull)
+                            put("layerOrder", 0)
+                        }
+                    }
+                }
+            }
+            put("meta", buildJsonObject { put("semver", "3.0.0") })
+        }
+
+        val format = Json { prettyPrint = true }
+        return format.encodeToString(json)
+    }
+
+    fun toSB3(path: String) {
+        ZipOutputStream(FileOutputStream(File(path))).use { zip ->
+            zip.putNextEntry(ZipEntry("project.json"))
+            zip.write(toJson().toByteArray())
+            zip.closeEntry()
+
+            // TODO: Assets
+        }
+    }
+}
