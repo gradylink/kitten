@@ -49,6 +49,7 @@ fun Any.toScratchInput(): ScratchInput {
 
 @Serializable
 data class InternalBlock(
+    val gen: Generator,
     val id: String = genId(),
     val opcode: String,
     val inputs: MutableMap<String, ScratchInput> = mutableMapOf(),
@@ -56,8 +57,9 @@ data class InternalBlock(
     var next: InternalBlock? = null,
     var substack: InternalBlock? = null
 ) {
-    operator fun plus(other: Any): InternalBlock {
+    operator fun plus(other: Any): Any {
         return InternalBlock(
+            gen = gen,
             opcode = "operator_add",
             inputs = mutableMapOf(
                 "NUM1" to ScratchInput.Block(this),
@@ -68,6 +70,7 @@ data class InternalBlock(
 
     operator fun minus(other: Any): InternalBlock {
         return InternalBlock(
+            gen = gen,
             opcode = "operator_subtract",
             inputs = mutableMapOf(
                 "NUM1" to ScratchInput.Block(this),
@@ -78,6 +81,7 @@ data class InternalBlock(
 
     operator fun times(other: Any): InternalBlock {
         return InternalBlock(
+            gen = gen,
             opcode = "operator_multiply",
             inputs = mutableMapOf(
                 "NUM1" to ScratchInput.Block(this),
@@ -88,6 +92,7 @@ data class InternalBlock(
 
     operator fun div(other: Any): InternalBlock {
         return InternalBlock(
+            gen = gen,
             opcode = "operator_divide",
             inputs = mutableMapOf(
                 "NUM1" to ScratchInput.Block(this),
@@ -95,6 +100,105 @@ data class InternalBlock(
             )
         )
     }
+    operator fun unaryMinus(): InternalBlock {
+        return InternalBlock(
+            gen = gen,
+            opcode = "operator_subtract",
+            inputs = mutableMapOf(
+                "NUM1" to "".toScratchInput(),
+                "NUM2" to this.toScratchInput()
+            )
+        )
+    }
+
+}
+
+operator fun Any.plusAssign(value: Any) {
+    if (this !is InternalBlock) throw Exception("Invalid type for left side of +=.")
+    val opcode = when(this.opcode) {
+        "motion_xposition" -> "motion_changexby"
+        "motion_yposition" -> "motion_changeyby"
+        "data_variable" -> "data_changevariableby"
+        "looks_size" -> "looks_changesizeby"
+        else -> throw Exception("Cannot += on this block")
+    }
+    val inputName = when(this.opcode) {
+        "motion_xposition" -> "DX"
+        "motion_yposition" -> "DY"
+        "data_variable" -> "VALUE"
+        "looks_size" -> "CHANGE"
+        else -> throw Exception("Cannot += on this block")
+    }
+
+    val block = InternalBlock(
+        gen = gen,
+        opcode = opcode,
+        inputs = mutableMapOf(inputName to value.toScratchInput())
+    )
+    if (this.opcode == "data_variable") block.fields["VARIABLE"] = this.fields["VARIABLE"]!!
+    gen.appendToCurrentStack(block)
+}
+operator fun Any.minusAssign(value: Any) {
+    if (this !is InternalBlock) throw Exception("Invalid type for left side of -=.")
+    // Uhhh using || here doesn't work fsr...
+    when (value) {
+        is InternalBlock -> plusAssign(-value)
+        is Double -> plusAssign(-value)
+        is Int -> plusAssign(-value)
+        is Float -> plusAssign(-value)
+        else -> throw Exception("Invalid type for right side of -=.")
+    };
+}
+operator fun Any.timesAssign(value: Any) {
+    if (this !is InternalBlock) throw Exception("Invalid type for left side of +=.")
+    val opcode = when(this.opcode) {
+        "motion_xposition" -> "motion_setx"
+        "motion_yposition" -> "motion_sety"
+        "data_variable" -> "data_setvariableto"
+        "looks_size" -> "looks_setsizeto"
+        else -> throw Exception("Cannot *= on this block")
+    }
+    val inputName = when(this.opcode) {
+        "motion_xposition" -> "X"
+        "motion_yposition" -> "Y"
+        "data_variable" -> "VALUE"
+        "looks_size" -> "SIZE"
+        else -> throw Exception("Cannot *= on this block")
+    }
+
+    val block = InternalBlock(
+        gen = gen,
+        opcode = opcode,
+        inputs = mutableMapOf(inputName to (this * value).toScratchInput())
+    )
+    if (this.opcode == "data_variable") block.fields["VARIABLE"] = this.fields["VARIABLE"]!!
+    gen.appendToCurrentStack(block);
+}
+
+operator fun Any.divAssign(value: Any) {
+    if (this !is InternalBlock) throw Exception("Invalid type for left side of +=.")
+    val opcode = when(this.opcode) {
+        "motion_xposition" -> "motion_setx"
+        "motion_yposition" -> "motion_sety"
+        "data_variable" -> "data_setvariableto"
+        "looks_size" -> "looks_setsizeto"
+        else -> throw Exception("Cannot *= on this block")
+    }
+    val inputName = when(this.opcode) {
+        "motion_xposition" -> "X"
+        "motion_yposition" -> "Y"
+        "data_variable" -> "VALUE"
+        "looks_size" -> "SIZE"
+        else -> throw Exception("Cannot *= on this block")
+    }
+
+    val block = InternalBlock(
+        gen = gen,
+        opcode = opcode,
+        inputs = mutableMapOf(inputName to (this / value).toScratchInput())
+    )
+    if (this.opcode == "data_variable") block.fields["VARIABLE"] = this.fields["VARIABLE"]!!
+    gen.appendToCurrentStack(block);
 }
 
 @Serializable
@@ -141,6 +245,7 @@ class Variable (
     }
 
     fun toBlock() = InternalBlock(
+        gen = gen,
         opcode = "data_variable",
         fields = mutableMapOf("VARIABLE" to listOf(name, id))
     )
@@ -150,6 +255,43 @@ class SpriteContext(val gen: Generator) {
     fun variable(name: String, defaultValue: Any): Variable {
         return gen.variable(name, defaultValue)
     }
+
+    var x: Any
+        get() = InternalBlock(
+            gen = gen,
+            opcode = "motion_xposition"
+        )
+        set(newVal) {
+            gen.appendToCurrentStack(InternalBlock(
+                gen = gen,
+                opcode = "motion_setx",
+                inputs = mutableMapOf("X" to newVal.toScratchInput())
+            ))
+        }
+    var y: Any
+        get() = InternalBlock(
+            gen = gen,
+            opcode = "motion_yposition"
+        )
+        set(newVal) {
+            gen.appendToCurrentStack(InternalBlock(
+                gen = gen,
+                opcode = "motion_sety",
+                inputs = mutableMapOf("Y" to newVal.toScratchInput())
+            ))
+        }
+    var size: Any
+        get() = InternalBlock(
+            gen = gen,
+            opcode = "looks_size"
+        )
+        set(newVal) {
+            gen.appendToCurrentStack(InternalBlock(
+                gen = gen,
+                opcode = "looks_setsizeto",
+                inputs = mutableMapOf("SIZE" to newVal.toScratchInput())
+            ))
+        }
 }
 
 class Generator {
@@ -199,6 +341,7 @@ class Generator {
 
     fun setVariable(v: Variable, value: Any) {
         appendToCurrentStack(InternalBlock(
+            gen = this,
             opcode = "data_setvariableto",
             fields = mutableMapOf("VARIABLE" to listOf(v.name, v.id)),
             inputs = mutableMapOf("VALUE" to value.toScratchInput())
@@ -207,6 +350,7 @@ class Generator {
 
     fun showVariable(v: Variable) {
         appendToCurrentStack(InternalBlock(
+            gen = this,
             opcode = "data_showvariable",
             fields = mutableMapOf("VARIABLE" to listOf(v.name, v.id))
         ))
@@ -214,6 +358,7 @@ class Generator {
 
     fun hideVariable(v: Variable) {
         appendToCurrentStack(InternalBlock(
+            gen = this,
             opcode = "data_hidevariable",
             fields = mutableMapOf("VARIABLE" to listOf(v.name, v.id))
         ))

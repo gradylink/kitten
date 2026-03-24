@@ -8,7 +8,13 @@ fun main() {
 
         onGreenFlag {
             score.show()
-            score.value += 1
+            score.value += 50
+            x += 5
+            x -= score.value
+
+            size *= 2
+            y = 200
+            y /= 50
         }
     }
 
