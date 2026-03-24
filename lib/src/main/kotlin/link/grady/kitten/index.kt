@@ -152,11 +152,6 @@ class SpriteContext(val gen: Generator) {
     }
 }
 
-enum class CaptureType {
-    NEXT,
-    SUBSTACK
-}
-
 class Generator {
     private val sprites = mutableListOf(
         InternalSprite(
