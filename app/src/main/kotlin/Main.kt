@@ -15,6 +15,7 @@ fun main() {
     gen.sprite("Example Sprite", listOf("example.png")) {
         onGreenFlag {
             score.show()
+            setRotationStyle(RotationStyle.LEFT_RIGHT)
         }
 
         onKeyPress("space") {

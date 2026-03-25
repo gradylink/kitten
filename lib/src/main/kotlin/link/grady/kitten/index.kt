@@ -25,7 +25,7 @@ fun genId(): String = UUID.randomUUID().toString()
 enum class RotationStyle(val value: String) {
     ALL_AROUND("all around"),
     DONT_ROTATE("don't rotate"),
-    LEFT_RIGHT("left right")
+    LEFT_RIGHT("left-right")
 }
 
 @Serializable
@@ -122,6 +122,7 @@ operator fun Any.plusAssign(value: Any) {
         "motion_yposition" -> "motion_changeyby"
         "data_variable" -> "data_changevariableby"
         "looks_size" -> "looks_changesizeby"
+        "motion_direction" -> "motion_pointindirection"
         else -> throw Exception("Cannot += on this block")
     }
     val inputName = when(this.opcode) {
@@ -129,6 +130,7 @@ operator fun Any.plusAssign(value: Any) {
         "motion_yposition" -> "DY"
         "data_variable" -> "VALUE"
         "looks_size" -> "CHANGE"
+        "motion_direction" -> "DIRECTION"
         else -> throw Exception("Cannot += on this block")
     }
 
@@ -158,6 +160,7 @@ operator fun Any.timesAssign(value: Any) {
         "motion_yposition" -> "motion_sety"
         "data_variable" -> "data_setvariableto"
         "looks_size" -> "looks_setsizeto"
+        "motion_direction" -> "motion_pointindirection"
         else -> throw Exception("Cannot *= on this block")
     }
     val inputName = when(this.opcode) {
@@ -165,6 +168,7 @@ operator fun Any.timesAssign(value: Any) {
         "motion_yposition" -> "Y"
         "data_variable" -> "VALUE"
         "looks_size" -> "SIZE"
+        "motion_direction" -> "DIRECTION"
         else -> throw Exception("Cannot *= on this block")
     }
 
@@ -184,6 +188,7 @@ operator fun Any.divAssign(value: Any) {
         "motion_yposition" -> "motion_sety"
         "data_variable" -> "data_setvariableto"
         "looks_size" -> "looks_setsizeto"
+        "motion_direction" -> "motion_pointindirection"
         else -> throw Exception("Cannot *= on this block")
     }
     val inputName = when(this.opcode) {
@@ -191,6 +196,7 @@ operator fun Any.divAssign(value: Any) {
         "motion_yposition" -> "Y"
         "data_variable" -> "VALUE"
         "looks_size" -> "SIZE"
+        "motion_direction" -> "DIRECTION"
         else -> throw Exception("Cannot *= on this block")
     }
 
@@ -225,6 +231,11 @@ data class SpriteOptions(
     val draggable: Boolean = false,
     val rotationStyle: RotationStyle = RotationStyle.ALL_AROUND,
     val layer: Int = 1
+)
+
+data class Sprite(
+    val name: String
+    // I think i'm going to use this for the sensing of block
 )
 
 class Variable (
@@ -295,6 +306,18 @@ class SpriteContext(val gen: Generator, val isStage: Boolean) {
                 inputs = mutableMapOf("SIZE" to newVal.toScratchInput())
             ))
         }
+    var direction: Any
+        get() = InternalBlock(
+            gen = gen,
+            opcode = "motion_direction"
+        )
+        set(newVal) {
+            gen.appendBlock(InternalBlock(
+                gen = gen,
+                opcode = "motion_pointindirection",
+                inputs = mutableMapOf("DIRECTION" to newVal.toScratchInput())
+            ))
+        }
 }
 
 class Generator {
@@ -310,15 +333,17 @@ class Generator {
     private var currentStack = mutableListOf<InternalBlock>()
     private val globalVariables = mutableMapOf<String, Variable>()
 
-    fun stage(costumes: List<String>, cb: SpriteContext.() -> Unit) {
+    fun stage(costumes: List<String>, cb: SpriteContext.() -> Unit): Sprite {
         this.currentSprite = sprites.first { it.isStage }
         this.currentSprite?.costumes = costumes.toMutableList()
         this.currentStack = this.currentSprite!!.blocks;
         val context = SpriteContext(this, true)
         context.cb()
+
+        return Sprite("Stage")
     }
 
-    fun sprite(name: String, costumes: List<String>, options: SpriteOptions = SpriteOptions(), cb: SpriteContext.() -> Unit) {
+    fun sprite(name: String, costumes: List<String>, options: SpriteOptions = SpriteOptions(), cb: SpriteContext.() -> Unit): Sprite {
         // TODO: Check if in existing sprite
         val sprite = InternalSprite(name = name, isStage = false, costumes = costumes, options = options)
         sprites.add(sprite)
@@ -328,6 +353,8 @@ class Generator {
 
         val context = SpriteContext(this, false)
         context.cb()
+
+        return Sprite(name)
     }
 
     fun variable(name: String, defaultValue: Any): Variable {
