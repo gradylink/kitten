@@ -3,18 +3,34 @@ import link.grady.kitten.*
 fun main() {
     val gen = Generator()
 
-    gen.sprite("Example Sprite", listOf("example.png")) {
-        val score = variable("score", 0)
+    val score = gen.variable("Score", 0)
 
+    gen.stage(listOf("example.png")) {
+        onClick {
+            score.value -= 25
+            broadcast("hi")
+        }
+    }
+
+    gen.sprite("Example Sprite", listOf("example.png")) {
         onGreenFlag {
             score.show()
-            score.value += 50
-            x += 5
-            x -= score.value
+        }
 
-            size *= 2
-            y = 200
-            y /= 50
+        onKeyPress("space") {
+            score.value += 50
+        }
+
+        onKeyPress("up arrow") {
+            y += 10
+        }
+
+        onKeyPress("down arrow") {
+            y -= 10
+        }
+
+        onBroadcast("hi") {
+            x += 10
         }
     }
 

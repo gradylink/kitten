@@ -12,7 +12,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -36,6 +35,9 @@ sealed class ScratchInput {
 
     @Serializable
     data class Block(val block: InternalBlock) : ScratchInput()
+
+    @Serializable
+    data class Broadcast(val broadcastName: String, val broadcastId: String) : ScratchInput()
 }
 
 fun Any.toScratchInput(): ScratchInput {
@@ -68,7 +70,7 @@ data class InternalBlock(
         )
     }
 
-    operator fun minus(other: Any): InternalBlock {
+    operator fun minus(other: Any): Any {
         return InternalBlock(
             gen = gen,
             opcode = "operator_subtract",
@@ -79,7 +81,7 @@ data class InternalBlock(
         )
     }
 
-    operator fun times(other: Any): InternalBlock {
+    operator fun times(other: Any): Any {
         return InternalBlock(
             gen = gen,
             opcode = "operator_multiply",
@@ -90,7 +92,7 @@ data class InternalBlock(
         )
     }
 
-    operator fun div(other: Any): InternalBlock {
+    operator fun div(other: Any): Any {
         return InternalBlock(
             gen = gen,
             opcode = "operator_divide",
@@ -100,7 +102,7 @@ data class InternalBlock(
             )
         )
     }
-    operator fun unaryMinus(): InternalBlock {
+    operator fun unaryMinus(): Any {
         return InternalBlock(
             gen = gen,
             opcode = "operator_subtract",
@@ -136,7 +138,7 @@ operator fun Any.plusAssign(value: Any) {
         inputs = mutableMapOf(inputName to value.toScratchInput())
     )
     if (this.opcode == "data_variable") block.fields["VARIABLE"] = this.fields["VARIABLE"]!!
-    gen.appendToCurrentStack(block)
+    gen.appendBlock(block)
 }
 operator fun Any.minusAssign(value: Any) {
     if (this !is InternalBlock) throw Exception("Invalid type for left side of -=.")
@@ -172,7 +174,7 @@ operator fun Any.timesAssign(value: Any) {
         inputs = mutableMapOf(inputName to (this * value).toScratchInput())
     )
     if (this.opcode == "data_variable") block.fields["VARIABLE"] = this.fields["VARIABLE"]!!
-    gen.appendToCurrentStack(block);
+    gen.appendBlock(block);
 }
 
 operator fun Any.divAssign(value: Any) {
@@ -198,7 +200,7 @@ operator fun Any.divAssign(value: Any) {
         inputs = mutableMapOf(inputName to (this / value).toScratchInput())
     )
     if (this.opcode == "data_variable") block.fields["VARIABLE"] = this.fields["VARIABLE"]!!
-    gen.appendToCurrentStack(block);
+    gen.appendBlock(block);
 }
 
 @Serializable
@@ -208,6 +210,7 @@ data class InternalSprite(
     var costumes: List<String>,
     val blocks: MutableList<InternalBlock> = mutableListOf(),
     val variables: MutableMap<String, Variable> = mutableMapOf(),
+    val broadcasts: MutableMap<String, String> = mutableMapOf(),
     val options: SpriteOptions
 )
 
@@ -251,7 +254,7 @@ class Variable (
     )
 }
 
-class SpriteContext(val gen: Generator) {
+class SpriteContext(val gen: Generator, val isStage: Boolean) {
     fun variable(name: String, defaultValue: Any): Variable {
         return gen.variable(name, defaultValue)
     }
@@ -262,7 +265,7 @@ class SpriteContext(val gen: Generator) {
             opcode = "motion_xposition"
         )
         set(newVal) {
-            gen.appendToCurrentStack(InternalBlock(
+            gen.appendBlock(InternalBlock(
                 gen = gen,
                 opcode = "motion_setx",
                 inputs = mutableMapOf("X" to newVal.toScratchInput())
@@ -274,7 +277,7 @@ class SpriteContext(val gen: Generator) {
             opcode = "motion_yposition"
         )
         set(newVal) {
-            gen.appendToCurrentStack(InternalBlock(
+            gen.appendBlock(InternalBlock(
                 gen = gen,
                 opcode = "motion_sety",
                 inputs = mutableMapOf("Y" to newVal.toScratchInput())
@@ -286,7 +289,7 @@ class SpriteContext(val gen: Generator) {
             opcode = "looks_size"
         )
         set(newVal) {
-            gen.appendToCurrentStack(InternalBlock(
+            gen.appendBlock(InternalBlock(
                 gen = gen,
                 opcode = "looks_setsizeto",
                 inputs = mutableMapOf("SIZE" to newVal.toScratchInput())
@@ -311,7 +314,7 @@ class Generator {
         this.currentSprite = sprites.first { it.isStage }
         this.currentSprite?.costumes = costumes.toMutableList()
         this.currentStack = this.currentSprite!!.blocks;
-        val context = SpriteContext(this)
+        val context = SpriteContext(this, true)
         context.cb()
     }
 
@@ -323,7 +326,7 @@ class Generator {
         this.currentSprite = sprite
         currentStack = sprite.blocks
 
-        val context = SpriteContext(this)
+        val context = SpriteContext(this, false)
         context.cb()
     }
 
@@ -340,7 +343,7 @@ class Generator {
     }
 
     fun setVariable(v: Variable, value: Any) {
-        appendToCurrentStack(InternalBlock(
+        appendBlock(InternalBlock(
             gen = this,
             opcode = "data_setvariableto",
             fields = mutableMapOf("VARIABLE" to listOf(v.name, v.id)),
@@ -349,7 +352,7 @@ class Generator {
     }
 
     fun showVariable(v: Variable) {
-        appendToCurrentStack(InternalBlock(
+        appendBlock(InternalBlock(
             gen = this,
             opcode = "data_showvariable",
             fields = mutableMapOf("VARIABLE" to listOf(v.name, v.id))
@@ -357,15 +360,22 @@ class Generator {
     }
 
     fun hideVariable(v: Variable) {
-        appendToCurrentStack(InternalBlock(
+        appendBlock(InternalBlock(
             gen = this,
             opcode = "data_hidevariable",
             fields = mutableMapOf("VARIABLE" to listOf(v.name, v.id))
         ))
     }
 
-    fun appendToCurrentStack(block: InternalBlock) {
-        if (currentStack.isNotEmpty()) {
+    fun getBroadcastId(name: String): String {
+        if (!currentSprite!!.broadcasts.containsKey(name)) {
+            currentSprite!!.broadcasts[name] = genId()
+        }
+        return currentSprite!!.broadcasts[name]!!;
+    }
+
+    fun appendBlock(block: InternalBlock, topLevel: Boolean = false) {
+        if (currentStack.isNotEmpty() && !topLevel) {
             currentStack.last().next = block
         }
         currentStack.add(block)
@@ -388,16 +398,6 @@ class Generator {
         fun walk(block: InternalBlock, parentId: String? = null, isTopLevel: Boolean = false) {
             val id = block.id
 
-            val scratchInputs = block.inputs.mapValues { (_, input) ->
-                when (input) {
-                    is ScratchInput.Value -> listOf(1, listOf(10, input.value))
-                    is ScratchInput.Block -> {
-                        walk(input.block, id)
-                        listOf(3, input.block.id, listOf(10, ""))
-                    }
-                }
-            }
-
             flatMap[id] = JsonObject(buildMap {
                 put("opcode", JsonPrimitive(block.opcode))
                 put("next", JsonPrimitive(block.next?.id))
@@ -409,6 +409,12 @@ class Generator {
                             JsonArray(listOf(
                                 JsonPrimitive(1),
                                 JsonArray(listOf(JsonPrimitive(10), JsonPrimitive(input.value)))
+                            ))
+                        }
+                        is ScratchInput.Broadcast -> {
+                            JsonArray(listOf(
+                                JsonPrimitive(1),
+                                JsonArray(listOf(JsonPrimitive(11), JsonPrimitive(input.broadcastName), JsonPrimitive(input.broadcastId)))
                             ))
                         }
                         is ScratchInput.Block -> {
@@ -470,7 +476,9 @@ class Generator {
                             }
                         }
                         putJsonArray("sounds") {}
-                        putJsonObject("broadcasts") {}
+                        putJsonObject("broadcasts") {
+                            sprite.broadcasts.forEach { (name, id) -> put(id, name) }
+                        }
                         putJsonObject("comments") {}
                         put("currentCostume", sprite.options.costume)
                         put("volume", 100)
