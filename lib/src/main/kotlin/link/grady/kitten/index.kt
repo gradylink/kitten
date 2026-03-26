@@ -16,9 +16,13 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.math.cos
 
 fun genId(): String = UUID.randomUUID().toString()
 
@@ -502,6 +506,19 @@ class Generator {
         return flatMap
     }
 
+    private fun md5sum(path: String): String {
+        val md = MessageDigest.getInstance("MD5")
+
+        FileInputStream(path).use { fis ->
+            DigestInputStream(fis, md).use { dis ->
+                val buffer = ByteArray(8192)
+                while (dis.read(buffer) != -1) {}
+            }
+        }
+
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
     fun toJson(): String {
         val json = buildJsonObject {
             putJsonArray("targets") {
@@ -520,14 +537,16 @@ class Generator {
                         putJsonObject("lists") {}
                         put("blocks", JsonObject(flattenBlocks(sprite.blocks)))
                         putJsonArray("costumes") {
-                            // TODO: Actually handle custom costumes
-                            addJsonObject {
-                                put("name", "costume1")
-                                put("dataFormat", "svg")
-                                put("assetId", "cd21514d0531fdffb22204e0ec5ed84a")
-                                put("md5ext", "cd21514d0531fdffb22204e0ec5ed84a.svg")
-                                put("rotationCenterX", 48)
-                                put("rotationCenterY", 50)
+                            sprite.costumes.forEach { costume ->
+                                addJsonObject {
+                                    val file = File(costume)
+                                    val assetId = md5sum(costume)
+
+                                    put("name", file.nameWithoutExtension)
+                                    put("dataFormat", file.extension)
+                                    put("assetId", assetId)
+                                    put("md5ext", assetId + "." + file.extension)
+                                }
                             }
                         }
                         putJsonArray("sounds") {}
@@ -570,7 +589,21 @@ class Generator {
             zip.write(toJson().toByteArray())
             zip.closeEntry()
 
-            // TODO: Assets
+            val doneCostumes = mutableSetOf<String>()
+            sprites.forEach { sprite ->
+                sprite.costumes.forEach { costume ->
+                    val file = File(costume)
+                    val assetId = md5sum(costume)
+
+                    if (doneCostumes.contains(assetId)) return
+
+                    zip.putNextEntry(ZipEntry(assetId + "." + file.extension))
+                    file.inputStream().copyTo(zip)
+                    zip.closeEntry()
+
+                    doneCostumes.add(assetId)
+                }
+            }
         }
     }
 }
