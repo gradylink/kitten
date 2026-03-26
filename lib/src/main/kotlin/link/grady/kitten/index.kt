@@ -31,13 +31,16 @@ enum class RotationStyle(val value: String) {
 @Serializable
 sealed class ScratchInput {
     @Serializable
-    data class Value(val value: String) : ScratchInput()
+    data class String(val value: kotlin.String) : ScratchInput()
+
+    @Serializable
+    data class Number(val value: kotlin.Number) : ScratchInput()
 
     @Serializable
     data class Block(val block: InternalBlock) : ScratchInput()
 
     @Serializable
-    data class Broadcast(val broadcastName: String, val broadcastId: String) : ScratchInput()
+    data class Broadcast(val broadcastName: kotlin.String, val broadcastId: kotlin.String) : ScratchInput()
 }
 
 fun Any.toScratchInput(): ScratchInput {
@@ -45,7 +48,8 @@ fun Any.toScratchInput(): ScratchInput {
         is ScratchInput -> this
         is InternalBlock -> ScratchInput.Block(this)
         is Variable -> ScratchInput.Block(this.toBlock())
-        else -> ScratchInput.Value(this.toString())
+        is Number -> ScratchInput.Number(this)
+        else -> ScratchInput.String(this.toString())
     }
 }
 
@@ -57,7 +61,8 @@ data class InternalBlock(
     val inputs: MutableMap<String, ScratchInput> = mutableMapOf(),
     val fields: MutableMap<String, List<String>> = mutableMapOf(),
     var next: InternalBlock? = null,
-    var substack: InternalBlock? = null
+    var substack: InternalBlock? = null,
+    var substack2: InternalBlock? = null
 ) {
     operator fun plus(other: Any): Any {
         return InternalBlock(
@@ -117,6 +122,38 @@ data class InternalBlock(
 
 operator fun Any.plusAssign(value: Any) {
     if (this !is InternalBlock) throw Exception("Invalid type for left side of +=.")
+
+    if (this.opcode == "looks_costumenumbername") {
+        if (this.inputs["NUMBER_NAME"] == "name".toScratchInput()) throw Exception("Cannot /= on this block")
+
+        when (value) {
+            1 -> {
+                val block = InternalBlock(
+                    gen = gen,
+                    opcode = "looks_nextcostume"
+                )
+                gen.appendBlock(block)
+            }
+            -1 -> {
+                val block = InternalBlock(
+                    gen = gen,
+                    opcode = "looks_previouscostume"
+                )
+                gen.appendBlock(block)
+            }
+            else -> {
+                val block = InternalBlock(
+                    gen = gen,
+                    opcode = "looks_switchcostumeto",
+                    inputs = mutableMapOf("COSTUME" to (this + value).toScratchInput())
+                )
+                gen.appendBlock(block)
+            }
+        }
+
+        return
+    }
+
     val opcode = when(this.opcode) {
         "motion_xposition" -> "motion_changexby"
         "motion_yposition" -> "motion_changeyby"
@@ -142,9 +179,13 @@ operator fun Any.plusAssign(value: Any) {
     if (this.opcode == "data_variable") block.fields["VARIABLE"] = this.fields["VARIABLE"]!!
     gen.appendBlock(block)
 }
+operator fun Any.inc() {
+    if (this !is InternalBlock) throw Exception("Invalid type for ++.")
+    return plusAssign(1)
+}
 operator fun Any.minusAssign(value: Any) {
     if (this !is InternalBlock) throw Exception("Invalid type for left side of -=.")
-    // Uhhh using || here doesn't work fsr...
+    // Uhhh using || or Number here doesn't work fsr...
     when (value) {
         is InternalBlock -> plusAssign(-value)
         is Double -> plusAssign(-value)
@@ -153,14 +194,22 @@ operator fun Any.minusAssign(value: Any) {
         else -> throw Exception("Invalid type for right side of -=.")
     };
 }
+operator fun Any.dec() {
+    if (this !is InternalBlock) throw Exception("Invalid type for ++.")
+    return minusAssign(1)
+}
 operator fun Any.timesAssign(value: Any) {
-    if (this !is InternalBlock) throw Exception("Invalid type for left side of +=.")
+    if (this !is InternalBlock) throw Exception("Invalid type for left side of *=.")
+
+    if (this.opcode == "looks_costumenumbername" && this.inputs["NUMBER_NAME"] == "name".toScratchInput()) throw Exception("Cannot /= on this block")
+
     val opcode = when(this.opcode) {
         "motion_xposition" -> "motion_setx"
         "motion_yposition" -> "motion_sety"
         "data_variable" -> "data_setvariableto"
         "looks_size" -> "looks_setsizeto"
         "motion_direction" -> "motion_pointindirection"
+        "looks_costumenumbername" -> "looks_switchcostumeto"
         else -> throw Exception("Cannot *= on this block")
     }
     val inputName = when(this.opcode) {
@@ -169,6 +218,7 @@ operator fun Any.timesAssign(value: Any) {
         "data_variable" -> "VALUE"
         "looks_size" -> "SIZE"
         "motion_direction" -> "DIRECTION"
+        "looks_costumenumbername" -> "COSTUME"
         else -> throw Exception("Cannot *= on this block")
     }
 
@@ -180,16 +230,19 @@ operator fun Any.timesAssign(value: Any) {
     if (this.opcode == "data_variable") block.fields["VARIABLE"] = this.fields["VARIABLE"]!!
     gen.appendBlock(block);
 }
-
 operator fun Any.divAssign(value: Any) {
-    if (this !is InternalBlock) throw Exception("Invalid type for left side of +=.")
+    if (this !is InternalBlock) throw Exception("Invalid type for left side of /=.")
+
+    if (this.opcode == "looks_costumenumbername" && this.inputs["NUMBER_NAME"] == "name".toScratchInput()) throw Exception("Cannot /= on this block")
+
     val opcode = when(this.opcode) {
         "motion_xposition" -> "motion_setx"
         "motion_yposition" -> "motion_sety"
         "data_variable" -> "data_setvariableto"
         "looks_size" -> "looks_setsizeto"
         "motion_direction" -> "motion_pointindirection"
-        else -> throw Exception("Cannot *= on this block")
+        "looks_costumenumbername" -> "looks_switchcostumeto"
+        else -> throw Exception("Cannot /= on this block")
     }
     val inputName = when(this.opcode) {
         "motion_xposition" -> "X"
@@ -197,7 +250,8 @@ operator fun Any.divAssign(value: Any) {
         "data_variable" -> "VALUE"
         "looks_size" -> "SIZE"
         "motion_direction" -> "DIRECTION"
-        else -> throw Exception("Cannot *= on this block")
+        "looks_costumenumbername" -> "COSTUME"
+        else -> throw Exception("Cannot /= on this block")
     }
 
     val block = InternalBlock(
@@ -234,8 +288,9 @@ data class SpriteOptions(
 )
 
 data class Sprite(
-    val name: String
-    // I think i'm going to use this for the sensing of block
+    val name: String,
+    val isStage: Boolean
+    // I think I'm going to use this for the sensing of block
 )
 
 class Variable (
@@ -265,59 +320,10 @@ class Variable (
     )
 }
 
-class SpriteContext(val gen: Generator, val isStage: Boolean) {
+class SpriteContext(val gen: Generator, val sprite: Sprite) {
     fun variable(name: String, defaultValue: Any): Variable {
         return gen.variable(name, defaultValue)
     }
-
-    var x: Any
-        get() = InternalBlock(
-            gen = gen,
-            opcode = "motion_xposition"
-        )
-        set(newVal) {
-            gen.appendBlock(InternalBlock(
-                gen = gen,
-                opcode = "motion_setx",
-                inputs = mutableMapOf("X" to newVal.toScratchInput())
-            ))
-        }
-    var y: Any
-        get() = InternalBlock(
-            gen = gen,
-            opcode = "motion_yposition"
-        )
-        set(newVal) {
-            gen.appendBlock(InternalBlock(
-                gen = gen,
-                opcode = "motion_sety",
-                inputs = mutableMapOf("Y" to newVal.toScratchInput())
-            ))
-        }
-    var size: Any
-        get() = InternalBlock(
-            gen = gen,
-            opcode = "looks_size"
-        )
-        set(newVal) {
-            gen.appendBlock(InternalBlock(
-                gen = gen,
-                opcode = "looks_setsizeto",
-                inputs = mutableMapOf("SIZE" to newVal.toScratchInput())
-            ))
-        }
-    var direction: Any
-        get() = InternalBlock(
-            gen = gen,
-            opcode = "motion_direction"
-        )
-        set(newVal) {
-            gen.appendBlock(InternalBlock(
-                gen = gen,
-                opcode = "motion_pointindirection",
-                inputs = mutableMapOf("DIRECTION" to newVal.toScratchInput())
-            ))
-        }
 }
 
 class Generator {
@@ -337,10 +343,10 @@ class Generator {
         this.currentSprite = sprites.first { it.isStage }
         this.currentSprite?.costumes = costumes.toMutableList()
         this.currentStack = this.currentSprite!!.blocks;
-        val context = SpriteContext(this, true)
+        val context = SpriteContext(this, Sprite("Stage", true))
         context.cb()
 
-        return Sprite("Stage")
+        return Sprite("Stage", true)
     }
 
     fun sprite(name: String, costumes: List<String>, options: SpriteOptions = SpriteOptions(), cb: SpriteContext.() -> Unit): Sprite {
@@ -351,10 +357,10 @@ class Generator {
         this.currentSprite = sprite
         currentStack = sprite.blocks
 
-        val context = SpriteContext(this, false)
+        val context = SpriteContext(this, Sprite(name, false))
         context.cb()
 
-        return Sprite(name)
+        return Sprite(name, false)
     }
 
     fun variable(name: String, defaultValue: Any): Variable {
@@ -432,18 +438,27 @@ class Generator {
 
                 val scratchInputs = block.inputs.mapValues { (_, input) ->
                     when (input) {
-                        is ScratchInput.Value -> {
+                        is ScratchInput.String -> {
                             JsonArray(listOf(
                                 JsonPrimitive(1),
                                 JsonArray(listOf(JsonPrimitive(10), JsonPrimitive(input.value)))
                             ))
                         }
+
+                        is ScratchInput.Number -> {
+                            JsonArray(listOf(
+                                JsonPrimitive(1),
+                                JsonArray(listOf(JsonPrimitive(4), JsonPrimitive(input.value)))
+                            ))
+                        }
+
                         is ScratchInput.Broadcast -> {
                             JsonArray(listOf(
                                 JsonPrimitive(1),
                                 JsonArray(listOf(JsonPrimitive(11), JsonPrimitive(input.broadcastName), JsonPrimitive(input.broadcastId)))
                             ))
                         }
+
                         is ScratchInput.Block -> {
                             walk(input.block, id)
                             JsonArray(listOf(
@@ -453,17 +468,30 @@ class Generator {
                             ))
                         }
                     }
+                }.toMutableMap()
+
+                block.substack?.let {
+                    walk(it, id)
+                    scratchInputs["SUBSTACK"] = JsonArray(listOf(
+                        JsonPrimitive(2),
+                        JsonPrimitive(it.id)
+                    ))
                 }
+
+                block.substack2?.let {
+                    walk(it, id)
+                    scratchInputs["SUBSTACK2"] = JsonArray(listOf(
+                        JsonPrimitive(2),
+                        JsonPrimitive(it.id)
+                    ))
+                }
+
                 put("inputs", JsonObject(scratchInputs))
 
                 put("fields", JsonObject(block.fields.mapValues { JsonArray(it.value.map { f -> JsonPrimitive(f) }) }))
                 put("shadow", JsonPrimitive(false))
                 put("topLevel", JsonPrimitive(isTopLevel))
             })
-
-            block.substack?.let {
-                walk(it, id)
-            }
 
             block.next?.let {
                 walk(it, parentId, false)

@@ -31,7 +31,10 @@ fun main() {
         }
 
         onBroadcast("hi") {
-            x += 10
+            repeat(2) {
+                costumeNumber++
+                forward(10)
+            }
         }
     }
 
