@@ -53,13 +53,62 @@ fun Any.toScratchInput(): ScratchInput {
         is InternalBlock -> ScratchInput.Block(this)
         is Variable -> ScratchInput.Block(this.toBlock())
         is Number -> ScratchInput.Number(this)
+        is Boolean -> if (this) ScratchInput.Block(InternalBlock(opcode = "operator_not")) else ScratchInput.Block(InternalBlock(opcode = "operator_not", inputs = mutableMapOf("OPERAND" to InternalBlock(opcode = "operator_not").toScratchInput())))
         else -> ScratchInput.String(this.toString())
+    }
+}
+
+val booleanBlocks = listOf(
+    "operator_not",
+    "operator_equals",
+    "operator_and",
+    "operator_lt",
+    "operator_or",
+    "operator_gt",
+    "operator_contains",
+    "sensing_keypressed",
+    "sensing_touchingobject",
+    "sensing_touchingcolor",
+    "sensing_coloristouchingcolor",
+    "data_listcontainsitem"
+)
+
+fun Any.toBooleanScratchInput(): ScratchInput {
+    return when (this) {
+        is ScratchInput -> this
+        is InternalBlock -> {
+            if (booleanBlocks.contains(opcode)) ScratchInput.Block(this)
+            else ScratchInput.Block(InternalBlock(gen = gen, opcode = "operator_and", inputs = mutableMapOf(
+                "OPERAND1" to InternalBlock(gen = gen, opcode = "operator_not", inputs = mutableMapOf(
+                    "OPERAND" to InternalBlock(gen = gen, opcode = "operator_equals", inputs = mutableMapOf(
+                        "OPERAND1" to this.toScratchInput(),
+                        "OPERAND2" to "".toScratchInput()
+                    )).toBooleanScratchInput()
+                )).toBooleanScratchInput(),
+                "OPERAND2" to InternalBlock(gen = gen, opcode = "operator_gt", inputs = mutableMapOf(
+                    "OPERAND1" to this.toScratchInput(),
+                    "OPERAND2" to 0.toScratchInput()
+                )).toBooleanScratchInput()
+            )))
+        }
+        is Variable -> this.toBlock().toBooleanScratchInput()
+        is Number -> InternalBlock(opcode = "operator_gt", inputs = mutableMapOf(
+            "OPERAND1" to this.toScratchInput(),
+            "OPERAND2" to 0.toScratchInput()
+        )).toBooleanScratchInput()
+        is Boolean -> if (this) ScratchInput.Block(InternalBlock(opcode = "operator_not")) else ScratchInput.Block(InternalBlock(opcode = "operator_not", inputs = mutableMapOf("OPERAND" to InternalBlock(opcode = "operator_not").toScratchInput())))
+        else -> InternalBlock(opcode = "operator_not", inputs = mutableMapOf(
+            "OPERAND" to InternalBlock(opcode = "operator_equals", inputs = mutableMapOf(
+                "OPERAND1" to this.toString().toScratchInput(),
+                "OPERAND2" to "".toScratchInput()
+            )).toBooleanScratchInput()
+        )).toBooleanScratchInput()
     }
 }
 
 @Serializable
 data class InternalBlock(
-    val gen: Generator,
+    val gen: Generator? = null,
     val id: String = genId(),
     val opcode: String,
     val inputs: MutableMap<String, ScratchInput> = mutableMapOf(),
@@ -67,205 +116,263 @@ data class InternalBlock(
     var next: InternalBlock? = null,
     var substack: InternalBlock? = null,
     var substack2: InternalBlock? = null
-) {
-    operator fun plus(other: Any): Any {
-        return InternalBlock(
-            gen = gen,
-            opcode = "operator_add",
-            inputs = mutableMapOf(
-                "NUM1" to ScratchInput.Block(this),
-                "NUM2" to other.toScratchInput()
-            )
-        )
+)
+
+val Any.length: Any
+    get() {
+        if (this !is InternalBlock) {
+            if (this is String) return this.length
+            throw Exception("Cannot use .length on this type.")
+        }
+        return InternalBlock(gen = gen, opcode = "operator_length", inputs = mutableMapOf("STRING" to this.toScratchInput()))
     }
 
-    operator fun minus(other: Any): Any {
-        return InternalBlock(
-            gen = gen,
+fun Any.contains(value: Any): Any {
+    if (this !is InternalBlock) throw Exception("Cannot use .contains on this type.")
+    return InternalBlock(gen = gen, opcode = "operator_contains", inputs = mutableMapOf("STRING1" to this.toScratchInput(), "STRING2" to value.toScratchInput()))
+}
+
+operator fun Any.rem(other: Any): Any {
+    if (this !is InternalBlock) return when {
+        this is Number && other is Number -> this.toDouble() % other.toDouble()
+        this is Number && other is InternalBlock -> other % this
+        else -> throw UnsupportedOperationException("Remainder not supported")
+    }
+    return InternalBlock(
+        gen = gen,
+        opcode = "operator_mod",
+        inputs = mutableMapOf(
+            "NUM1" to ScratchInput.Block(this),
+            "NUM2" to other.toScratchInput()
+        )
+    )
+}
+
+operator fun Any.plus(other: Any): Any {
+    if (this !is InternalBlock) return when {
+        this is Number && other is Number -> this.toDouble() + other.toDouble()
+        this is Number && other is InternalBlock -> other + this
+        else -> throw UnsupportedOperationException("Addition not supported")
+    }
+    return InternalBlock(
+        gen = gen,
+        opcode = "operator_add",
+        inputs = mutableMapOf(
+            "NUM1" to ScratchInput.Block(this),
+            "NUM2" to other.toScratchInput()
+        )
+    )
+}
+
+operator fun Any.minus(other: Any): Any {
+    if (this !is InternalBlock) return when {
+        this is Number && other is Number -> this.toDouble() - other.toDouble()
+        this is Number && other is InternalBlock -> InternalBlock(
+            gen = other.gen,
             opcode = "operator_subtract",
             inputs = mutableMapOf(
-                "NUM1" to ScratchInput.Block(this),
+                "NUM1" to this.toScratchInput(),
                 "NUM2" to other.toScratchInput()
             )
         )
+        else -> throw UnsupportedOperationException("Subtraction not supported")
     }
-
-    operator fun times(other: Any): Any {
-        return InternalBlock(
-            gen = gen,
-            opcode = "operator_multiply",
-            inputs = mutableMapOf(
-                "NUM1" to ScratchInput.Block(this),
-                "NUM2" to other.toScratchInput()
-            )
+    return InternalBlock(
+        gen = gen,
+        opcode = "operator_subtract",
+        inputs = mutableMapOf(
+            "NUM1" to ScratchInput.Block(this),
+            "NUM2" to other.toScratchInput()
         )
-    }
+    )
+}
 
-    operator fun div(other: Any): Any {
-        return InternalBlock(
-            gen = gen,
+operator fun Any.times(other: Any): Any {
+    if (this !is InternalBlock) return when {
+        this is Number && other is Number -> this.toDouble() * other.toDouble()
+        this is Number && other is InternalBlock -> other * this
+        else -> throw UnsupportedOperationException("Multiplication not supported")
+    }
+    return InternalBlock(
+        gen = gen,
+        opcode = "operator_multiply",
+        inputs = mutableMapOf(
+            "NUM1" to ScratchInput.Block(this),
+            "NUM2" to other.toScratchInput()
+        )
+    )
+}
+
+operator fun Any.div(other: Any): Any {
+    if (this !is InternalBlock) return when {
+        this is Number && other is Number -> this.toDouble() / other.toDouble()
+        this is Number && other is InternalBlock -> InternalBlock(
+            gen = other.gen,
             opcode = "operator_divide",
             inputs = mutableMapOf(
-                "NUM1" to ScratchInput.Block(this),
+                "NUM1" to this.toScratchInput(),
                 "NUM2" to other.toScratchInput()
             )
         )
+        else -> throw UnsupportedOperationException("Division not supported")
     }
-    operator fun unaryMinus(): Any {
-        return InternalBlock(
-            gen = gen,
-            opcode = "operator_subtract",
-            inputs = mutableMapOf(
-                "NUM1" to "".toScratchInput(),
-                "NUM2" to this.toScratchInput()
-            )
+    return InternalBlock(
+        gen = gen,
+        opcode = "operator_divide",
+        inputs = mutableMapOf(
+            "NUM1" to ScratchInput.Block(this),
+            "NUM2" to other.toScratchInput()
         )
-    }
-
-}
-
-operator fun Any.plusAssign(value: Any) {
-    if (this !is InternalBlock) throw Exception("Invalid type for left side of +=.")
-
-    if (this.opcode == "looks_costumenumbername") {
-        if (this.inputs["NUMBER_NAME"] == "name".toScratchInput()) throw Exception("Cannot /= on this block")
-
-        when (value) {
-            1 -> {
-                val block = InternalBlock(
-                    gen = gen,
-                    opcode = "looks_nextcostume"
-                )
-                gen.appendBlock(block)
-            }
-            -1 -> {
-                val block = InternalBlock(
-                    gen = gen,
-                    opcode = "looks_previouscostume"
-                )
-                gen.appendBlock(block)
-            }
-            else -> {
-                val block = InternalBlock(
-                    gen = gen,
-                    opcode = "looks_switchcostumeto",
-                    inputs = mutableMapOf("COSTUME" to (this + value).toScratchInput())
-                )
-                gen.appendBlock(block)
-            }
-        }
-
-        return
-    }
-
-    val opcode = when(this.opcode) {
-        "motion_xposition" -> "motion_changexby"
-        "motion_yposition" -> "motion_changeyby"
-        "data_variable" -> "data_changevariableby"
-        "looks_size" -> "looks_changesizeby"
-        "motion_direction" -> "motion_pointindirection"
-        else -> throw Exception("Cannot += on this block")
-    }
-    val inputName = when(this.opcode) {
-        "motion_xposition" -> "DX"
-        "motion_yposition" -> "DY"
-        "data_variable" -> "VALUE"
-        "looks_size" -> "CHANGE"
-        "motion_direction" -> "DIRECTION"
-        else -> throw Exception("Cannot += on this block")
-    }
-
-    val block = InternalBlock(
-        gen = gen,
-        opcode = opcode,
-        inputs = mutableMapOf(inputName to value.toScratchInput())
     )
-    if (this.opcode == "data_variable") block.fields["VARIABLE"] = this.fields["VARIABLE"]!!
-    gen.appendBlock(block)
 }
-operator fun Any.inc() {
+
+operator fun Any.unaryMinus(): Any {
+    if (this !is InternalBlock) return when {
+        this is Number -> -this.toDouble()
+        else -> throw UnsupportedOperationException("Division not supported")
+    }
+    return InternalBlock(
+        gen = gen,
+        opcode = "operator_subtract",
+        inputs = mutableMapOf(
+            "NUM1" to "".toScratchInput(),
+            "NUM2" to this.toScratchInput()
+        )
+    )
+}
+
+// TODO: reimplement
+/* operator fun Any.inc() {
     if (this !is InternalBlock) throw Exception("Invalid type for ++.")
-    return plusAssign(1)
+    return assign(plus(1))
 }
-operator fun Any.minusAssign(value: Any) {
-    if (this !is InternalBlock) throw Exception("Invalid type for left side of -=.")
-    // Uhhh using || or Number here doesn't work fsr...
-    when (value) {
-        is InternalBlock -> plusAssign(-value)
-        is Double -> plusAssign(-value)
-        is Int -> plusAssign(-value)
-        is Float -> plusAssign(-value)
-        else -> throw Exception("Invalid type for right side of -=.")
-    };
-}
+
 operator fun Any.dec() {
-    if (this !is InternalBlock) throw Exception("Invalid type for ++.")
-    return minusAssign(1)
-}
-operator fun Any.timesAssign(value: Any) {
-    if (this !is InternalBlock) throw Exception("Invalid type for left side of *=.")
+    if (this !is InternalBlock) throw Exception("Invalid type for --.")
+    return assign(minus(1))
+} */
 
-    if (this.opcode == "looks_costumenumbername" && this.inputs["NUMBER_NAME"] == "name".toScratchInput()) throw Exception("Cannot /= on this block")
-
-    val opcode = when(this.opcode) {
-        "motion_xposition" -> "motion_setx"
-        "motion_yposition" -> "motion_sety"
-        "data_variable" -> "data_setvariableto"
-        "looks_size" -> "looks_setsizeto"
-        "motion_direction" -> "motion_pointindirection"
-        "looks_costumenumbername" -> "looks_switchcostumeto"
-        else -> throw Exception("Cannot *= on this block")
-    }
-    val inputName = when(this.opcode) {
-        "motion_xposition" -> "X"
-        "motion_yposition" -> "Y"
-        "data_variable" -> "VALUE"
-        "looks_size" -> "SIZE"
-        "motion_direction" -> "DIRECTION"
-        "looks_costumenumbername" -> "COSTUME"
-        else -> throw Exception("Cannot *= on this block")
-    }
-
-    val block = InternalBlock(
-        gen = gen,
-        opcode = opcode,
-        inputs = mutableMapOf(inputName to (this * value).toScratchInput())
+operator fun Any.get(index: Any): Any {
+    if (index !is InternalBlock && index !is Number) return this[index]
+    var scratchIndex: ScratchInput = ScratchInput.Number(0)
+    if (index is InternalBlock) scratchIndex = (index + 1).toScratchInput()
+    if (index is Int) scratchIndex = (index + 1.0).toScratchInput()
+    if (index is Float) scratchIndex = (index + 1.0).toScratchInput()
+    if (index is Double) scratchIndex = (index + 1.0).toScratchInput()
+    return InternalBlock(
+        gen = (this as InternalBlock).gen,
+        opcode = "operator_letter_of",
+        inputs = mutableMapOf("LETTER" to scratchIndex, "STRING" to this.toScratchInput())
     )
-    if (this.opcode == "data_variable") block.fields["VARIABLE"] = this.fields["VARIABLE"]!!
-    gen.appendBlock(block);
 }
-operator fun Any.divAssign(value: Any) {
-    if (this !is InternalBlock) throw Exception("Invalid type for left side of /=.")
 
-    if (this.opcode == "looks_costumenumbername" && this.inputs["NUMBER_NAME"] == "name".toScratchInput()) throw Exception("Cannot /= on this block")
-
-    val opcode = when(this.opcode) {
-        "motion_xposition" -> "motion_setx"
-        "motion_yposition" -> "motion_sety"
-        "data_variable" -> "data_setvariableto"
-        "looks_size" -> "looks_setsizeto"
-        "motion_direction" -> "motion_pointindirection"
-        "looks_costumenumbername" -> "looks_switchcostumeto"
-        else -> throw Exception("Cannot /= on this block")
+operator fun Any.rangeTo(other: Any): Any {
+    if (this !is InternalBlock) return when {
+        this is Number && other is Number -> this.toDouble() .. other.toDouble()
+        else -> throw UnsupportedOperationException("Range not supported")
     }
-    val inputName = when(this.opcode) {
-        "motion_xposition" -> "X"
-        "motion_yposition" -> "Y"
-        "data_variable" -> "VALUE"
-        "looks_size" -> "SIZE"
-        "motion_direction" -> "DIRECTION"
-        "looks_costumenumbername" -> "COSTUME"
-        else -> throw Exception("Cannot /= on this block")
-    }
-
-    val block = InternalBlock(
+    return InternalBlock(
         gen = gen,
-        opcode = opcode,
-        inputs = mutableMapOf(inputName to (this / value).toScratchInput())
+        opcode = "operator_join",
+        inputs = mutableMapOf("STRING1" to this.toScratchInput(), "STRING2" to other.toScratchInput())
     )
-    if (this.opcode == "data_variable") block.fields["VARIABLE"] = this.fields["VARIABLE"]!!
-    gen.appendBlock(block);
 }
+
+operator fun Any.not(): Any {
+    if (this !is InternalBlock) return when {
+        this is Boolean -> !this
+        else -> throw UnsupportedOperationException("Not not supported")
+    }
+    return InternalBlock(
+        gen = gen,
+        opcode = "operator_not",
+        inputs = mutableMapOf("OPERAND" to this.toBooleanScratchInput())
+    )
+}
+
+infix fun Any.and(other: Any): Any {
+    if (this is InternalBlock) return InternalBlock(
+        gen = gen,
+        opcode = "operator_and",
+        inputs = mutableMapOf("OPERAND1" to this.toBooleanScratchInput(), "OPERAND2" to other.toBooleanScratchInput())
+    )
+    if (other is InternalBlock) return InternalBlock(
+        gen = other.gen,
+        opcode = "operator_and",
+        inputs = mutableMapOf("OPERAND1" to this.toBooleanScratchInput(), "OPERAND2" to other.toBooleanScratchInput())
+    )
+    if (this !is Boolean || other !is Boolean) return false
+    return this && other
+}
+
+infix fun Any.or(other: Any): Any {
+    if (this is InternalBlock) return InternalBlock(
+        gen = gen,
+        opcode = "operator_or",
+        inputs = mutableMapOf("OPERAND1" to this.toBooleanScratchInput(), "OPERAND2" to other.toBooleanScratchInput())
+    )
+    if (other is InternalBlock) return InternalBlock(
+        gen = other.gen,
+        opcode = "operator_or",
+        inputs = mutableMapOf("OPERAND1" to this.toBooleanScratchInput(), "OPERAND2" to other.toBooleanScratchInput())
+    )
+    if (this !is Boolean || other !is Boolean) return false
+    return this || other
+}
+
+infix fun Any.equals(other: Any): Any {
+    if (this is InternalBlock) return InternalBlock(
+        gen = gen,
+        opcode = "operator_equals",
+        inputs = mutableMapOf("OPERAND1" to this.toScratchInput(), "OPERAND2" to other.toScratchInput())
+    )
+    if (other is InternalBlock) return InternalBlock(
+        gen = other.gen,
+        opcode = "operator_equals",
+        inputs = mutableMapOf("OPERAND1" to this.toScratchInput(), "OPERAND2" to other.toScratchInput())
+    )
+    return this == other
+}
+
+infix fun Any.greaterThan(other: Any): Any {
+    if (this is InternalBlock) return InternalBlock(
+        gen = gen,
+        opcode = "operator_gt",
+        inputs = mutableMapOf("OPERAND1" to this.toScratchInput(), "OPERAND2" to other.toScratchInput())
+    )
+    if (other is InternalBlock) return InternalBlock(
+        gen = other.gen,
+        opcode = "operator_gt",
+        inputs = mutableMapOf("OPERAND1" to this.toScratchInput(), "OPERAND2" to other.toScratchInput())
+    )
+    if (this !is Comparable<*>) return false
+    return try {
+        (this as Comparable<Any>) > other
+    } catch (e: ClassCastException) {
+        false
+    }
+}
+infix fun Any.gt(other: Any) = greaterThan(other)
+
+infix fun Any.lessThan(other: Any): Any {
+    if (this is InternalBlock) return InternalBlock(
+        gen = gen,
+        opcode = "operator_lt",
+        inputs = mutableMapOf("OPERAND1" to this.toScratchInput(), "OPERAND2" to other.toScratchInput())
+    )
+    if (other is InternalBlock) return InternalBlock(
+        gen = other.gen,
+        opcode = "operator_lt",
+        inputs = mutableMapOf("OPERAND1" to this.toScratchInput(), "OPERAND2" to other.toScratchInput())
+    )
+    if (this !is Comparable<*>) return false
+    return try {
+        (this as Comparable<Any>) < other
+    } catch (e: ClassCastException) {
+        false
+    }
+}
+infix fun Any.lt(other: Any) = lessThan(other)
 
 @Serializable
 data class InternalSprite(
@@ -303,7 +410,7 @@ class Variable (
     val defaultValue: Any,
     val id: String = genId()
 ) {
-    var value: InternalBlock
+    var value: Any
         get() = this.toBlock()
         set(newVal) {
             gen.setVariable(this, newVal)
@@ -429,6 +536,68 @@ class Generator {
         return newStack.firstOrNull()
     }
 
+    private data class OptimizationRule(
+        val getterOpcode: String,
+        val setterOpcode: String,
+        val changerOpcode: String,
+        val setterInput: String,
+        val changerInput: String
+    )
+    private val optimizationRules = listOf(
+        OptimizationRule("data_variable", "data_setvariableto", "data_changevariableby", "VALUE", "VALUE"),
+        OptimizationRule("motion_xposition", "motion_setx", "motion_changexby", "X", "DX"),
+        OptimizationRule("motion_yposition", "motion_sety", "motion_changeyby", "Y", "DY"),
+        OptimizationRule("looks_size", "looks_setsizeto", "looks_changesizeby", "SIZE", "CHANGE")
+    )
+
+    private fun preprocessBlock(block: InternalBlock?): InternalBlock? {
+        if (block == null) return null
+
+        block.next = preprocessBlock(block.next)
+        block.substack = preprocessBlock(block.substack)
+        block.substack2 = preprocessBlock(block.substack2)
+
+        block.inputs.forEach { (key, input) ->
+            if (input is ScratchInput.Block) {
+                block.inputs[key] = ScratchInput.Block(preprocessBlock(input.block)!!)
+            }
+        }
+
+        for (rule in optimizationRules) {
+            if (block.opcode != rule.setterOpcode) continue
+
+            val setterValue = block.inputs[rule.setterInput]
+
+            if (setterValue !is ScratchInput.Block || setterValue.block.opcode != "operator_add") continue;
+
+            val addBlock = setterValue.block
+            val num1 = addBlock.inputs["NUM1"]
+            val num2 = addBlock.inputs["NUM2"]
+
+            if (num1 !is ScratchInput.Block || num1.block.opcode != rule.getterOpcode) continue;
+
+            if (rule.getterOpcode == "data_variable") {
+                val varInAdd = num1.block.fields["VARIABLE"]?.get(0)
+                val varInSet = block.fields["VARIABLE"]?.get(0)
+                if (varInAdd != varInSet) continue
+            }
+
+            return InternalBlock(
+                gen = block.gen,
+                opcode = rule.changerOpcode,
+                fields = block.fields.toMutableMap(),
+                inputs = mutableMapOf(rule.changerInput to (num2 ?: "".toScratchInput())),
+                next = block.next
+            )
+        }
+
+        return block
+    }
+
+    fun preprocessAll(rootBlocks: MutableList<InternalBlock>): List<InternalBlock> {
+        return rootBlocks.mapNotNull { preprocessBlock(it) }
+    }
+
     private fun flattenBlocks(rootBlocks: List<InternalBlock>): Map<String, JsonElement> {
         val flatMap = mutableMapOf<String, JsonElement>()
 
@@ -535,7 +704,7 @@ class Generator {
                             }
                         })
                         putJsonObject("lists") {}
-                        put("blocks", JsonObject(flattenBlocks(sprite.blocks)))
+                        put("blocks", JsonObject(flattenBlocks(preprocessAll(sprite.blocks))))
                         putJsonArray("costumes") {
                             sprite.costumes.forEach { costume ->
                                 addJsonObject {
@@ -567,6 +736,7 @@ class Generator {
                             put("rotationStyle", sprite.options.rotationStyle.value)
                             put("layerOrder", sprite.options.layer)
                         } else {
+                            // TODO: make customizable
                             put("tempo", 60)
                             put("videoTransparency", 50)
                             put("videoState", "on")

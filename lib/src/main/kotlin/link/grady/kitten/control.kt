@@ -18,25 +18,25 @@ fun SpriteContext.forever(cb: () -> Unit) {
 }
 
 fun SpriteContext.ifThen(condition: Any, cb: () -> Unit) {
-    val block = InternalBlock(gen = gen, opcode = "control_if", inputs = mutableMapOf("CONDITION" to condition.toScratchInput()))
+    val block = InternalBlock(gen = gen, opcode = "control_if", inputs = mutableMapOf("CONDITION" to condition.toBooleanScratchInput()))
     block.substack = gen.captureStack(cb)
     gen.appendBlock(block)
 }
 
 fun SpriteContext.ifThenElse(condition: Any, thenBranch: () -> Unit, elseBranch: () -> Unit) {
-    val block = InternalBlock(gen = gen, opcode = "control_if_else", inputs = mutableMapOf("CONDITION" to condition.toScratchInput()))
+    val block = InternalBlock(gen = gen, opcode = "control_if_else", inputs = mutableMapOf("CONDITION" to condition.toBooleanScratchInput()))
     block.substack = gen.captureStack(thenBranch)
     block.substack2 = gen.captureStack(elseBranch)
     gen.appendBlock(block)
 }
 
 fun SpriteContext.waitUnti(condition: Any) {
-    val block = InternalBlock(gen = gen, opcode = "control_wait_until", inputs = mutableMapOf("CONDITION" to condition.toScratchInput()))
+    val block = InternalBlock(gen = gen, opcode = "control_wait_until", inputs = mutableMapOf("CONDITION" to condition.toBooleanScratchInput()))
     gen.appendBlock(block)
 }
 
 fun SpriteContext.repeatUntil(condition: Any, cb: () -> Unit) {
-    val block = InternalBlock(gen = gen, opcode = "control_repeat_until", inputs = mutableMapOf("CONDITION" to condition.toScratchInput()))
+    val block = InternalBlock(gen = gen, opcode = "control_repeat_until", inputs = mutableMapOf("CONDITION" to condition.toBooleanScratchInput()))
     block.substack = gen.captureStack(cb)
     gen.appendBlock(block)
 }

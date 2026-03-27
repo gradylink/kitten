@@ -9,6 +9,11 @@ fun main() {
         onClick {
             score.value -= 25
             broadcast("hi")
+            ifThen(score.value) {
+                repeatUntil((score.value % 2).contains("a")) {}
+            }
+            say(pow(4, 2))
+            say(1 - score.value)
         }
     }
 
@@ -16,6 +21,7 @@ fun main() {
         onGreenFlag {
             score.show()
             setRotationStyle(RotationStyle.LEFT_RIGHT)
+            say(((score.value.length + 1) + 2)[1] .. "hi")
         }
 
         onKeyPress("space") {
@@ -32,7 +38,7 @@ fun main() {
 
         onBroadcast("hi") {
             repeat(2) {
-                costumeNumber++
+                costumeNumber += 1
                 forward(10)
             }
         }
