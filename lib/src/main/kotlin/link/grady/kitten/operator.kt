@@ -5,7 +5,6 @@ import kotlin.math.pow
 import kotlin.random.Random
 
 fun SpriteContext.randBetween(min: Any, max: Any): Any {
-    if (min is Number && max is Number) return Random.nextDouble(min.toDouble(), max.toDouble())
     return InternalBlock(gen = gen, opcode = "operator_random", inputs = mutableMapOf("FROM" to min.toScratchInput(), "TO" to max.toScratchInput()))
 }
 

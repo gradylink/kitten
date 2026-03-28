@@ -62,17 +62,18 @@ fun SpriteContext.onCloneCreated(cb: () -> Unit) {
     gen.appendBlock(block)
 }
 
-fun SpriteContext.createCloneOf(sprite: Sprite) {
+fun SpriteContext.createCloneOf(target: ScratchSprite) {
     val block = InternalBlock(gen = gen, opcode = "control_create_clone_of")
-    if (sprite.name == this.sprite.name) {
+    if (target.name == this.sprite.name) {
         block.inputs["CLONE_OPTION"] = "_myself_".toScratchInput()
     } else {
-        block.inputs["CLONE_OPTION"] = sprite.name.toScratchInput()
+        block.inputs["CLONE_OPTION"] = target.name.toScratchInput()
     }
     gen.appendBlock(block)
 }
 
 fun SpriteContext.createClone() {
+    if (this.sprite !is ScratchSprite) return
     createCloneOf(sprite)
 }
 

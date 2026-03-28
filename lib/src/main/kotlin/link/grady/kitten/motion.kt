@@ -48,7 +48,7 @@ fun SpriteContext.moveSteps(steps: Any) {
 fun SpriteContext.goTo(target: Any) {
     val block = InternalBlock(gen = gen, opcode = "motion_goto")
     when (target) {
-        is Sprite -> {
+        is ScratchSprite -> {
             block.inputs["TO"] = target.name.toScratchInput()
         }
         is InternalBlock -> {
@@ -68,7 +68,7 @@ fun SpriteContext.goTo(target: Any) {
 fun SpriteContext.glideTo(secs: Any, target: Any) {
     val block = InternalBlock(gen = gen, opcode = "motion_glideto", inputs = mutableMapOf("SECS" to secs.toScratchInput()))
     when (target) {
-        is Sprite -> {
+        is ScratchSprite -> {
             block.inputs["TO"] = target.name.toScratchInput()
         }
         is InternalBlock -> {
@@ -97,7 +97,7 @@ fun SpriteContext.glideToXY(secs: Any, x: Any, y: Any) {
 fun SpriteContext.pointTowards(target: Any) {
     val block = InternalBlock(gen = gen, opcode = "motion_pointtowards")
     when (target) {
-        is Sprite -> {
+        is ScratchSprite -> {
             block.inputs["TOWARDS"] = target.name.toScratchInput()
         }
         is InternalBlock -> {

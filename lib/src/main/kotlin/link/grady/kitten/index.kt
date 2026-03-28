@@ -3,18 +3,7 @@ package link.grady.kitten
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
+import kotlinx.serialization.json.*
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -22,7 +11,6 @@ import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlin.math.cos
 
 fun genId(): String = UUID.randomUUID().toString()
 
@@ -45,16 +33,32 @@ sealed class ScratchInput {
 
     @Serializable
     data class Broadcast(val broadcastName: kotlin.String, val broadcastId: kotlin.String) : ScratchInput()
+
+    @Serializable
+    data class Color(val color: kotlin.String) : ScratchInput()
 }
 
 fun Any.toScratchInput(): ScratchInput {
     return when (this) {
         is ScratchInput -> this
         is InternalBlock -> ScratchInput.Block(this)
-        is Variable -> ScratchInput.Block(this.toBlock())
+        is ScratchVariable -> ScratchInput.Block(this.toBlock())
+        is ScratchList -> ScratchInput.Block(this.toBlock())
         is Number -> ScratchInput.Number(this)
         is Boolean -> if (this) ScratchInput.Block(InternalBlock(opcode = "operator_not")) else ScratchInput.Block(InternalBlock(opcode = "operator_not", inputs = mutableMapOf("OPERAND" to InternalBlock(opcode = "operator_not").toScratchInput())))
         else -> ScratchInput.String(this.toString())
+    }
+}
+
+fun Any.toColorScratchInput(): ScratchInput {
+    return when (this) {
+        is ScratchInput -> this
+        is String -> {
+            if (!this.matches(Regex("""^#(?:[a-f\d]{3}){1,2}$""", RegexOption.IGNORE_CASE))) throw Exception("Invalid color.")
+            ScratchInput.Color(this)
+        }
+        is Number -> ScratchInput.Color("#" + this.toInt().toString(16).padStart(6, '0'))
+        else -> this.toScratchInput()
     }
 }
 
@@ -78,6 +82,7 @@ fun Any.toBooleanScratchInput(): ScratchInput {
         is ScratchInput -> this
         is InternalBlock -> {
             if (booleanBlocks.contains(opcode)) ScratchInput.Block(this)
+            // TODO: Fix behaviour with non-deterministic blocks like operator_random
             else ScratchInput.Block(InternalBlock(gen = gen, opcode = "operator_and", inputs = mutableMapOf(
                 "OPERAND1" to InternalBlock(gen = gen, opcode = "operator_not", inputs = mutableMapOf(
                     "OPERAND" to InternalBlock(gen = gen, opcode = "operator_equals", inputs = mutableMapOf(
@@ -91,11 +96,10 @@ fun Any.toBooleanScratchInput(): ScratchInput {
                 )).toBooleanScratchInput()
             )))
         }
-        is Variable -> this.toBlock().toBooleanScratchInput()
-        is Number -> InternalBlock(opcode = "operator_gt", inputs = mutableMapOf(
-            "OPERAND1" to this.toScratchInput(),
-            "OPERAND2" to 0.toScratchInput()
-        )).toBooleanScratchInput()
+        is ScratchVariable -> this.toBlock().toBooleanScratchInput()
+        is ScratchList -> true.toBooleanScratchInput()
+        is Number -> (this.toDouble() > 0).toBooleanScratchInput()
+        is String -> (this != "").toBooleanScratchInput()
         is Boolean -> if (this) ScratchInput.Block(InternalBlock(opcode = "operator_not")) else ScratchInput.Block(InternalBlock(opcode = "operator_not", inputs = mutableMapOf("OPERAND" to InternalBlock(opcode = "operator_not").toScratchInput())))
         else -> InternalBlock(opcode = "operator_not", inputs = mutableMapOf(
             "OPERAND" to InternalBlock(opcode = "operator_equals", inputs = mutableMapOf(
@@ -128,14 +132,22 @@ val Any.length: Any
     }
 
 fun Any.contains(value: Any): Any {
+    if (this is ScratchList) return this.contains(value)
+    if (this is List<*>) return this.contains(value)
     if (this !is InternalBlock) throw Exception("Cannot use .contains on this type.")
     return InternalBlock(gen = gen, opcode = "operator_contains", inputs = mutableMapOf("STRING1" to this.toScratchInput(), "STRING2" to value.toScratchInput()))
+}
+
+fun Any.reset() {
+    if (this !is InternalBlock) throw Exception("Cannot use .reset on this type.")
+    if (this.opcode != "sensing_timer") throw Exception("Cannot use .reset on this block.")
+    gen?.appendBlock(InternalBlock(gen = gen, opcode = "sensing_resettimer"))
 }
 
 operator fun Any.rem(other: Any): Any {
     if (this !is InternalBlock) return when {
         this is Number && other is Number -> this.toDouble() % other.toDouble()
-        this is Number && other is InternalBlock -> other % this
+        // this is Number && other is InternalBlock -> other % this // TODO: just fucking fix this
         else -> throw UnsupportedOperationException("Remainder not supported")
     }
     return InternalBlock(
@@ -253,7 +265,9 @@ operator fun Any.dec() {
 } */
 
 operator fun Any.get(index: Any): Any {
-    if (index !is InternalBlock && index !is Number) return this[index]
+    if (this is ScratchList) return this[index]
+
+    if (index !is InternalBlock && index !is Number) return this[index] // TODO: fix recursion
     var scratchIndex: ScratchInput = ScratchInput.Number(0)
     if (index is InternalBlock) scratchIndex = (index + 1).toScratchInput()
     if (index is Int) scratchIndex = (index + 1.0).toScratchInput()
@@ -268,7 +282,7 @@ operator fun Any.get(index: Any): Any {
 
 operator fun Any.rangeTo(other: Any): Any {
     if (this !is InternalBlock) return when {
-        this is Number && other is Number -> this.toDouble() .. other.toDouble()
+        this is Number && other is Number -> this.toInt() .. other.toInt()
         else -> throw UnsupportedOperationException("Range not supported")
     }
     return InternalBlock(
@@ -380,7 +394,8 @@ data class InternalSprite(
     val isStage: Boolean,
     var costumes: List<String>,
     val blocks: MutableList<InternalBlock> = mutableListOf(),
-    val variables: MutableMap<String, Variable> = mutableMapOf(),
+    val variables: MutableMap<String, ScratchVariable> = mutableMapOf(),
+    val lists: MutableMap<String, ScratchList> = mutableMapOf(),
     val broadcasts: MutableMap<String, String> = mutableMapOf(),
     val options: SpriteOptions
 )
@@ -398,13 +413,73 @@ data class SpriteOptions(
     val layer: Int = 1
 )
 
-data class Sprite(
+// TODO: support sensing of with non-targets
+
+private fun sensingOfProperty(gen: Generator, target: ScratchTarget, property: String): InternalBlock {
+    return InternalBlock(
+        gen = gen,
+        opcode = "sensing_of",
+        fields = mutableMapOf("PROPERTY" to listOf(property)),
+        inputs = mutableMapOf("OBJECT" to InternalBlock(
+            gen = gen,
+            opcode = "sensing_of_object_menu",
+            fields = mutableMapOf("OBJECT" to listOf(if (target.isStage) "_stage_" else target.name))
+        ).toScratchInput())
+    )
+}
+
+open class ScratchTarget(
+    val gen: Generator,
     val name: String,
     val isStage: Boolean
-    // I think I'm going to use this for the sensing of block
-)
+) {
+    val volume: Any
+        get() = sensingOfProperty(gen, this, "volume")
+}
 
-class Variable (
+class ScratchSprite(gen: Generator, name: String) : ScratchTarget(gen, name, false) {
+    val x: Any
+        get() = sensingOfProperty(gen, this, "x position")
+
+    val y: Any
+        get() = sensingOfProperty(gen, this, "y position")
+
+    val direction: Any
+        get() = sensingOfProperty(gen, this, "direction")
+
+    val costumeNumber: Any
+        get() = sensingOfProperty(gen, this, "costume #")
+
+    val costumeName: Any
+        get() = sensingOfProperty(gen, this, "costume name")
+
+    val size: Any
+        get() = sensingOfProperty(gen, this, "size")
+}
+
+class ScratchStage(gen: Generator) : ScratchTarget(gen, "Stage", true) {
+    var backdropNumber: Any
+        get() = sensingOfProperty(gen, this, "backdrop #")
+        set(value: Any) {
+            val block = InternalBlock(
+                gen = gen,
+                opcode = "looks_switchbackdropto",
+                inputs = mutableMapOf("BACKDROP" to value.toScratchInput())
+            )
+        }
+
+    var backdropName: Any
+        get() = sensingOfProperty(gen, this, "backdrop name")
+        set(value: Any) {
+            val block = InternalBlock(
+                gen = gen,
+                opcode = "looks_switchbackdropto",
+                inputs = mutableMapOf("BACKDROP" to value.toScratchInput())
+            )
+        }
+}
+
+class ScratchVariable (
     val gen: Generator,
     val name: String,
     val defaultValue: Any,
@@ -431,9 +506,119 @@ class Variable (
     )
 }
 
-class SpriteContext(val gen: Generator, val sprite: Sprite) {
-    fun variable(name: String, defaultValue: Any): Variable {
+class ScratchList(
+    val gen: Generator,
+    val name: String,
+    val defaultValue: List<Any>,
+    val id: String = genId()
+) {
+    val value: Any
+        get() = toBlock()
+
+    fun show() {
+        gen.showList(this)
+    }
+
+    fun hide() {
+        gen.hideList(this)
+    }
+
+    operator fun get(index: Any): Any {
+        return InternalBlock(
+            gen = gen,
+            opcode = "data_itemoflist",
+            fields = mutableMapOf("LIST" to listOf(name, id)),
+            inputs = mutableMapOf("INDEX" to (index + 1).toScratchInput())
+        )
+    }
+
+    fun add(value: Any) {
+        gen.appendBlock(InternalBlock(
+            gen = gen,
+            opcode = "data_addtolist",
+            fields = mutableMapOf("LIST" to listOf(name, id)),
+            inputs = mutableMapOf("ITEM" to value.toScratchInput())
+        ))
+    }
+
+    fun add(index: Any, value: Any) {
+        gen.appendBlock(InternalBlock(
+            gen = gen,
+            opcode = "data_insertatlist",
+            fields = mutableMapOf("LIST" to listOf(name, id)),
+            inputs = mutableMapOf("INDEX" to (index + 1).toScratchInput(), "ITEM" to value.toScratchInput())
+        ))
+    }
+
+    fun assign(index: Any, value: Any) {
+        gen.appendBlock(InternalBlock(
+            gen = gen,
+            opcode = "data_replaceitemoflist",
+            fields = mutableMapOf("LIST" to listOf(name, id)),
+            inputs = mutableMapOf("ITEM" to value.toScratchInput(), "INDEX" to index.toScratchInput())
+        ))
+    }
+
+    fun indexOf(value: Any): Any {
+        return InternalBlock(
+            gen = gen,
+            opcode = "data_itemnumoflist",
+            fields = mutableMapOf("LIST" to listOf(name, id)),
+            inputs = mutableMapOf("ITEM" to value.toScratchInput())
+        ) - 1
+    }
+
+    fun remove(value: Any) {
+        removeAt(indexOf(value))
+    }
+
+    fun removeAt(index: Any) {
+        gen.appendBlock(InternalBlock(
+            gen = gen,
+            opcode = "data_deleteoflist",
+            fields = mutableMapOf("LIST" to listOf(name, id)),
+            inputs = mutableMapOf("INDEX" to (index + 1).toScratchInput())
+        ))
+    }
+
+    fun clear() {
+        gen.appendBlock(InternalBlock(
+            gen = gen,
+            opcode = "data_deletealloflist",
+            fields = mutableMapOf("LIST" to listOf(name, id))
+        ))
+    }
+
+    fun contains(value: Any): Any {
+        return InternalBlock(
+            gen = gen,
+            opcode = "data_listcontainsitem",
+            fields = mutableMapOf("LIST" to listOf(name, id)),
+            inputs = mutableMapOf("ITEM" to value.toScratchInput())
+        )
+    }
+
+    val size: Any
+        get() = InternalBlock(
+            gen = gen,
+            opcode = "data_lengthoflist",
+            fields = mutableMapOf("LIST" to listOf(name, id))
+        )
+
+    fun toBlock() = InternalBlock(
+        gen = gen,
+        opcode = "data_listcontents",
+        fields = mutableMapOf("LIST" to listOf(name, id))
+    )
+}
+
+class SpriteContext(val gen: Generator, val sprite: ScratchTarget) {
+    fun variable(name: String, defaultValue: Any): ScratchVariable {
         return gen.variable(name, defaultValue)
+    }
+
+    fun list(name: String, defaultValue: List<Any>): ScratchList {
+        return gen.list(name, defaultValue)
     }
 }
 
@@ -448,19 +633,20 @@ class Generator {
     )
     private var currentSprite: InternalSprite? = null
     private var currentStack = mutableListOf<InternalBlock>()
-    private val globalVariables = mutableMapOf<String, Variable>()
+    private val globalVariables = mutableMapOf<String, ScratchVariable>()
+    private val globalLists = mutableMapOf<String, ScratchList>()
 
-    fun stage(costumes: List<String>, cb: SpriteContext.() -> Unit): Sprite {
+    fun stage(costumes: List<String>, cb: SpriteContext.() -> Unit): ScratchStage {
         this.currentSprite = sprites.first { it.isStage }
         this.currentSprite?.costumes = costumes.toMutableList()
         this.currentStack = this.currentSprite!!.blocks;
-        val context = SpriteContext(this, Sprite("Stage", true))
+        val context = SpriteContext(this, ScratchStage(this))
         context.cb()
 
-        return Sprite("Stage", true)
+        return ScratchStage(this)
     }
 
-    fun sprite(name: String, costumes: List<String>, options: SpriteOptions = SpriteOptions(), cb: SpriteContext.() -> Unit): Sprite {
+    fun sprite(name: String, costumes: List<String>, options: SpriteOptions = SpriteOptions(), cb: SpriteContext.() -> Unit): ScratchSprite {
         // TODO: Check if in existing sprite
         val sprite = InternalSprite(name = name, isStage = false, costumes = costumes, options = options)
         sprites.add(sprite)
@@ -468,14 +654,14 @@ class Generator {
         this.currentSprite = sprite
         currentStack = sprite.blocks
 
-        val context = SpriteContext(this, Sprite(name, false))
+        val context = SpriteContext(this, ScratchSprite(this, name))
         context.cb()
 
-        return Sprite(name, false)
+        return ScratchSprite(this, name)
     }
 
-    fun variable(name: String, defaultValue: Any): Variable {
-        val v = Variable(this, name, defaultValue)
+    fun variable(name: String, defaultValue: Any): ScratchVariable {
+        val v = ScratchVariable(this, name, defaultValue)
 
         if (currentSprite != null) {
             currentSprite!!.variables[v.id] = v
@@ -486,7 +672,19 @@ class Generator {
         return v
     }
 
-    fun setVariable(v: Variable, value: Any) {
+    fun list(name: String, defaultValue: List<Any>): ScratchList {
+        val l = ScratchList(this, name, defaultValue)
+
+        if (currentSprite != null) {
+            currentSprite!!.lists[l.id] = l
+        } else {
+            globalLists[l.id] = l
+        }
+
+        return l
+    }
+
+    fun setVariable(v: ScratchVariable, value: Any) {
         appendBlock(InternalBlock(
             gen = this,
             opcode = "data_setvariableto",
@@ -495,7 +693,7 @@ class Generator {
         ))
     }
 
-    fun showVariable(v: Variable) {
+    fun showVariable(v: ScratchVariable) {
         appendBlock(InternalBlock(
             gen = this,
             opcode = "data_showvariable",
@@ -503,11 +701,27 @@ class Generator {
         ))
     }
 
-    fun hideVariable(v: Variable) {
+    fun hideVariable(v: ScratchVariable) {
         appendBlock(InternalBlock(
             gen = this,
             opcode = "data_hidevariable",
             fields = mutableMapOf("VARIABLE" to listOf(v.name, v.id))
+        ))
+    }
+
+    fun showList(l: ScratchList) {
+        appendBlock(InternalBlock(
+            gen = this,
+            opcode = "data_showlist",
+            fields = mutableMapOf("LIST" to listOf(l.name, l.id))
+        ))
+    }
+
+    fun hideList(l: ScratchList) {
+        appendBlock(InternalBlock(
+            gen = this,
+            opcode = "data_hidelist",
+            fields = mutableMapOf("LIST" to listOf(l.name, l.id))
         ))
     }
 
@@ -640,6 +854,13 @@ class Generator {
                                 JsonArray(listOf(JsonPrimitive(10), JsonPrimitive("")))
                             ))
                         }
+
+                        is ScratchInput.Color -> {
+                            JsonArray(listOf(
+                                JsonPrimitive(1),
+                                JsonArray(listOf(JsonPrimitive(9), JsonPrimitive(input.color)))
+                            ))
+                        }
                     }
                 }.toMutableMap()
 
@@ -662,7 +883,7 @@ class Generator {
                 put("inputs", JsonObject(scratchInputs))
 
                 put("fields", JsonObject(block.fields.mapValues { JsonArray(it.value.map { f -> JsonPrimitive(f) }) }))
-                put("shadow", JsonPrimitive(false))
+                put("shadow", JsonPrimitive(block.opcode == "sensing_of_object_menu"))
                 put("topLevel", JsonPrimitive(isTopLevel))
             })
 
@@ -692,6 +913,11 @@ class Generator {
         val json = buildJsonObject {
             putJsonArray("targets") {
                 sprites.forEach { sprite ->
+                    if (sprite.isStage) {
+                        sprite.variables += globalVariables
+                        sprite.lists += globalLists
+                    }
+
                     addJsonObject {
                         put("isStage", sprite.isStage)
                         put("name", sprite.name)

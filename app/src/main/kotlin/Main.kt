@@ -5,7 +5,7 @@ fun main() {
 
     val score = gen.variable("Score", 0)
 
-    gen.stage(listOf("example.png")) {
+    val stage = gen.stage(listOf("example.png")) {
         onClick {
             score.value -= 25
             broadcast("hi")
@@ -13,7 +13,7 @@ fun main() {
                 repeatUntil((score.value % 2).contains("a")) {}
             }
             say(pow(4, 2))
-            say(1 - score.value)
+            say(currentYear)
         }
     }
 
@@ -41,6 +41,11 @@ fun main() {
                 costumeNumber += 1
                 forward(10)
             }
+        }
+
+        onClick {
+            say(stage.backdropNumber)
+            ifThen(touchingColor("#FF00FF")) {}
         }
     }
 
